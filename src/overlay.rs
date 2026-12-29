@@ -12,6 +12,8 @@ pub enum OverlayResult {
     Pending,
     Cancel,
     Done(RgbaImage),
+    /// Bereich für die Scroll-Aufnahme gewählt.
+    Scroll(crate::scroll::Target),
 }
 
 pub struct Overlay {
@@ -80,13 +82,41 @@ impl Overlay {
         img
     }
 
+    /// Gewähltes Fenster übernehmen: aufnehmen bzw. als Ganzes für die Scroll-Aufnahme.
+    fn pick(&mut self, w: &WinInfo) -> Option<OverlayResult> {
+        if self.grab.kind == CaptureKind::Scroll {
+            return self.scroll_target(w, w.rect).map(OverlayResult::Scroll);
+        }
+        self.capture(w).map(OverlayResult::Done)
+    }
+
+    /// `area` in Monitor-Koordinaten; aufgenommen wird nur der Teil innerhalb des Fensters.
+    fn scroll_target(&mut self, w: &WinInfo, area: Rect) -> Option<crate::scroll::Target> {
+        let r = area.intersect(w.rect);
+        if !w.on_screen {
+            self.message = Some(format!("„{}“ ist nicht sichtbar – bitte zuerst nach vorne holen.", w.label()));
+            return None;
+        }
+        if r.width() < 80.0 || r.height() < 80.0 {
+            self.message = Some("Bereich ist zu klein zum Scrollen.".into());
+            return None;
+        }
+        Some(crate::scroll::Target {
+            window: w.id,
+            window_size: w.rect.size(),
+            rect: r.translate(-w.rect.min.to_vec2()),
+            screen_pos: self.grab.origin + r.min.to_vec2(),
+        })
+    }
+
     pub fn ui(&mut self, ctx: &egui::Context) -> OverlayResult {
+        let scroll_mode = self.grab.kind == CaptureKind::Scroll;
         let mut result = OverlayResult::Pending;
         let typing = ctx.wants_keyboard_input();
         if ctx.input(|i| i.key_pressed(Key::Escape)) {
             return OverlayResult::Cancel;
         }
-        if !typing && ctx.input(|i| i.key_pressed(Key::Enter)) {
+        if !typing && !scroll_mode && ctx.input(|i| i.key_pressed(Key::Enter)) {
             return OverlayResult::Done(self.grab.image.clone());
         }
         // Tab / ⇧Tab: durch übereinanderliegende Fenster blättern
@@ -105,8 +135,8 @@ impl Overlay {
 
         let list_pick = self.window_list(ctx);
         if let Some(w) = &list_pick.clicked {
-            if let Some(img) = self.capture(w) {
-                return OverlayResult::Done(img);
+            if let Some(done) = self.pick(w) {
+                return done;
             }
         }
 
@@ -122,7 +152,7 @@ impl Overlay {
             let (cursor, pressed, released) = ctx.input(|i| {
                 (i.pointer.latest_pos().map(to_local), i.pointer.primary_pressed(), i.pointer.primary_released())
             });
-            let region_mode = self.grab.kind == CaptureKind::Region;
+            let region_mode = scroll_mode || self.grab.kind == CaptureKind::Region;
 
             // Ziehen selbst verfolgen: beim Loslassen ist `dragged()` bereits false.
             if pressed && resp.hovered() {
@@ -203,7 +233,9 @@ impl Overlay {
             }
 
             // Hinweis
-            let hint = if region_mode {
+            let hint = if scroll_mode {
+                "Scroll-Aufnahme – Ziehen: scrollbaren Bereich wählen  •  Klick: ganzes Fenster  •  Esc"
+            } else if region_mode {
                 "Ziehen: Bereich  •  Klick: Fenster  •  Tab: dahinterliegendes Fenster  •  L: Fensterliste  •  Enter: ganzer Bildschirm  •  Esc"
             } else {
                 "Klick: Fenster  •  Tab: dahinterliegendes Fenster  •  L: Fensterliste  •  Enter: ganzer Bildschirm  •  Esc"
@@ -220,15 +252,26 @@ impl Overlay {
             painter.galley(pos, galley, color);
 
             if released && self.drag_start.take().is_some() {
-                if dragging {
+                if dragging && scroll_mode {
+                    if let Some(sel) = selection {
+                        match self.stack_at(sel.center()).first() {
+                            Some(w) => {
+                                if let Some(t) = self.scroll_target(w, sel) {
+                                    result = OverlayResult::Scroll(t);
+                                }
+                            }
+                            None => self.message = Some("Hier ist kein Fenster zum Scrollen.".into()),
+                        }
+                    }
+                } else if dragging {
                     if let Some(img) = selection.and_then(|s| self.grab.crop(s)) {
                         result = OverlayResult::Done(img);
                     }
                 } else if let Some(w) = target {
-                    if let Some(img) = self.capture(&w) {
-                        result = OverlayResult::Done(img);
+                    if let Some(done) = self.pick(&w) {
+                        result = done;
                     }
-                } else if region_mode {
+                } else if region_mode && !scroll_mode {
                     result = OverlayResult::Done(self.grab.image.clone());
                 }
             }

@@ -6,7 +6,7 @@ use tray_icon::menu::{Menu, MenuItem, PredefinedMenuItem};
 use tray_icon::{Icon, TrayIcon, TrayIconBuilder};
 
 use crate::capture::CaptureKind;
-use crate::hotkeys::Shortcut;
+use crate::hotkeys::Shortcuts;
 use crate::menu::{capture_label, item, shortcut_accel, Action};
 
 pub struct Tray {
@@ -17,7 +17,7 @@ pub struct Tray {
 impl Tray {
     /// Muss auf dem Hauptthread nach dem Start der Ereignisschleife erzeugt werden.
     /// Klicks laufen über den gemeinsamen Handler aus `menu::install_handler`.
-    pub fn new(shortcuts: &[Option<Shortcut>; 4]) -> Option<Self> {
+    pub fn new(shortcuts: &Shortcuts) -> Option<Self> {
         let menu = Menu::new();
         let mut capture_items = vec![];
         for (kind, sc) in CaptureKind::ALL.into_iter().zip(shortcuts) {
@@ -43,7 +43,7 @@ impl Tray {
     }
 
     /// Kürzel im Menü aktualisieren (nach Änderung in den Einstellungen).
-    pub fn set_shortcuts(&self, shortcuts: &[Option<Shortcut>; 4]) {
+    pub fn set_shortcuts(&self, shortcuts: &Shortcuts) {
         for ((_, it), sc) in self.capture_items.iter().zip(shortcuts) {
             let _ = it.set_accelerator(shortcut_accel(sc.as_ref()));
         }

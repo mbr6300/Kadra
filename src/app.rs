@@ -10,12 +10,13 @@ use crate::capture::{self, CaptureKind, Grab};
 use crate::doc::Document;
 use crate::editor::{self, Editor};
 use crate::ui_kit::{self, bar_button, bar_separator, Look, ORANGE};
-use crate::hotkeys::{self, Hotkeys, Shortcut};
+use crate::hotkeys::{self, Hotkeys, Shortcut, Shortcuts};
 use crate::library::{self, Item, Settings};
 use crate::ocr;
 use crate::overlay::{Overlay, OverlayResult};
 use crate::platform;
 use crate::render;
+use crate::scroll;
 use crate::menu::{self, Action, AppMenu};
 use crate::tray::Tray;
 
@@ -24,6 +25,9 @@ enum Phase {
     /// Fenster ist versteckt, Aufnahme läuft im Hintergrund.
     Capturing(Receiver<Result<Grab, String>>),
     Overlay(Box<Overlay>),
+    /// Scroll-Aufnahme läuft; das Hauptfenster dient als kleines Bedienfeld an dieser Position.
+    /// Der Rahmen markiert den Bereich, solange die Phase dauert.
+    Scroll(scroll::Session, egui::Pos2, #[allow(dead_code)] platform::AreaFrame),
 }
 
 pub struct KadraApp {
@@ -31,6 +35,7 @@ pub struct KadraApp {
     items: Vec<Item>,
     editor: Option<Editor>,
     phase: Phase,
+    /// Position und Größe des Hauptfensters im Normalbetrieb (siehe `track_window`).
     saved_window: Option<(egui::Pos2, Vec2)>,
     status: Option<(String, Instant)>,
     /// Schreibt alle Änderungen an der Bibliothek nacheinander im Hintergrund.
@@ -43,6 +48,7 @@ pub struct KadraApp {
     /// Zuletzt gelöschte Aufnahme (Position, Eintrag, Zeitpunkt) für „Rückgängig“.
     undo_delete: Option<(usize, Item, Instant)>,
     overlay_fix_frames: u8,
+    restore_fix_frames: u8,
     /// Modi, deren Kürzel nicht registriert werden konnte.
     hotkey_failed: Vec<CaptureKind>,
     /// Index des Modus, für den gerade ein neues Kürzel aufgenommen wird.
@@ -67,7 +73,12 @@ pub struct KadraApp {
     jobs: Jobs,
 }
 
-const CAPTURE_ICONS: [&str; 4] = ["⛶", "🗖", "🖵", "🖥"];
+/// Mindestgröße des Hauptfensters.
+pub const MIN_WINDOW: Vec2 = Vec2::new(560.0, 420.0);
+/// Größe des Bedienfelds während der Scroll-Aufnahme.
+const SCROLL_PANEL: Vec2 = Vec2::new(440.0, 72.0);
+
+const CAPTURE_ICONS: [&str; CaptureKind::ALL.len()] = ["⛶", "🗖", "🖵", "🖥", "↕"];
 
 /// So lange wird nach dem Löschen „Rückgängig“ angeboten.
 const UNDO_DELETE_FOR: Duration = Duration::from_secs(8);
@@ -147,6 +158,7 @@ impl KadraApp {
             show_permission: false,
             undo_delete: None,
             overlay_fix_frames: 0,
+            restore_fix_frames: 0,
             hotkey_failed,
             recording: None,
             recording_hint: None,
@@ -189,6 +201,11 @@ impl KadraApp {
     // ---------- Aufnahme ----------
 
     fn start_capture(&mut self, ctx: &egui::Context, kind: CaptureKind) {
+        // Ein Aufnahme-Kürzel während der Scroll-Aufnahme schließt diese ab.
+        if let Phase::Scroll(session, ..) = &self.phase {
+            session.finish();
+            return;
+        }
         if !matches!(self.phase, Phase::Normal) {
             return;
         }
@@ -201,10 +218,6 @@ impl KadraApp {
         }
         self.flush_save(true);
         self.hidden_before_capture = self.hidden;
-        self.saved_window = ctx.input(|i| {
-            let vp = i.viewport();
-            Some((vp.outer_rect?.min, vp.inner_rect?.size()))
-        });
         set_window_visible(ctx, false, false);
         let (tx, rx) = channel();
         let delay = Duration::from_secs(self.settings.delay_secs as u64) + Duration::from_millis(350);
@@ -218,6 +231,37 @@ impl KadraApp {
         ctx.request_repaint_after(Duration::from_millis(100));
     }
 
+    /// Fenstergeometrie laufend merken, denn beim Start der Aufnahme kann sie fehlen (minimiert).
+    /// Nach einer Aufnahme wird sie in den ersten Frames nachgezogen, bis sie sicher übernommen ist.
+    fn track_window(&mut self, ctx: &egui::Context) {
+        if !matches!(self.phase, Phase::Normal) {
+            return;
+        }
+        if self.restore_fix_frames > 0 {
+            self.restore_fix_frames -= 1;
+            self.send_saved_geometry(ctx);
+            ctx.request_repaint();
+            return;
+        }
+        // Ausgeblendet kann die Position außerhalb des Bildschirms liegen (Windows).
+        if self.hidden && self.saved_window.is_some() {
+            return;
+        }
+        let geometry = ctx.input(|i| {
+            let vp = i.viewport();
+            Some((vp.outer_rect?.min, vp.inner_rect?.size()))
+        });
+        self.saved_window = geometry.or(self.saved_window);
+    }
+
+    fn send_saved_geometry(&self, ctx: &egui::Context) {
+        if let Some((pos, size)) = self.saved_window {
+            // Erst Größe, dann Position: macOS rechnet die Position mit der aktuellen Höhe um.
+            ctx.send_viewport_cmd(ViewportCommand::InnerSize(size));
+            ctx.send_viewport_cmd(ViewportCommand::OuterPosition(pos));
+        }
+    }
+
     /// Fenster nach der Aufnahme zurücksetzen. `show = false` lässt Kadra im Hintergrund
     /// (wenn die Aufnahme aus der Menüleiste kam und abgebrochen wurde).
     fn restore_window(&mut self, ctx: &egui::Context, frame: &eframe::Frame, show: bool) {
@@ -227,12 +271,10 @@ impl KadraApp {
             m.set_bar_visible(true);
         }
         ctx.send_viewport_cmd(ViewportCommand::Decorations(true));
-        if let Some((pos, size)) = self.saved_window.take() {
-            // Erst Größe, dann Position: macOS rechnet die Position mit der aktuellen Höhe um.
-            ctx.send_viewport_cmd(ViewportCommand::InnerSize(size));
-            ctx.send_viewport_cmd(ViewportCommand::OuterPosition(pos));
-        }
+        ctx.send_viewport_cmd(ViewportCommand::MinInnerSize(MIN_WINDOW));
+        self.send_saved_geometry(ctx);
         if show {
+            self.restore_fix_frames = 4;
             self.show_window(ctx);
         } else {
             set_window_visible(ctx, false, false);
@@ -249,6 +291,10 @@ impl KadraApp {
 
     /// Fenster schließen = nur ausblenden; Kadra läuft in der Menüleiste weiter.
     fn hide_to_background(&mut self, ctx: &egui::Context) {
+        // Während einer Aufnahme gehört das Fenster dem Overlay bzw. dem Bedienfeld.
+        if !matches!(self.phase, Phase::Normal) {
+            return;
+        }
         if !self.settings.background_hint_shown && self.tray.is_some() {
             // Beim ersten Mal erklären, wo Kadra bleibt (Dialog blendet danach aus).
             self.show_background_hint = true;
@@ -405,8 +451,9 @@ impl KadraApp {
                 let (origin, size) = (grab.origin, grab.size);
                 self.phase = Phase::Overlay(Box::new(Overlay::new(ctx, grab)));
                 // Aus dem Hintergrund: App aktivieren, damit das Overlay Tastatur/Maus bekommt.
-                platform::activate_app();
+                // Zuerst auf alle Spaces heben, sonst wechselt die Aktivierung weg von einer Vollbild-App.
                 platform::set_overlay_level(frame, true);
+                platform::activate_app();
                 #[cfg(target_os = "windows")]
                 if let Some(m) = &self.app_menu {
                     m.set_bar_visible(false);
@@ -423,6 +470,55 @@ impl KadraApp {
                 self.restore_window(ctx, frame, true);
                 self.open_new(grab.image);
             }
+        }
+    }
+
+    /// Bedienfeld der Scroll-Aufnahme; übernimmt am Ende das zusammengesetzte Bild.
+    fn scroll_ui(&mut self, ctx: &egui::Context, frame: &eframe::Frame) {
+        let Phase::Scroll(session, pos, _) = &self.phase else { return };
+        if self.overlay_fix_frames > 0 {
+            self.overlay_fix_frames -= 1;
+            ctx.send_viewport_cmd(ViewportCommand::InnerSize(SCROLL_PANEL));
+            ctx.send_viewport_cmd(ViewportCommand::OuterPosition(*pos));
+        }
+        match session.result.try_recv() {
+            Ok(Some(img)) => {
+                self.phase = Phase::Normal;
+                self.restore_window(ctx, frame, true);
+                self.open_new(img);
+                return;
+            }
+            Ok(None) | Err(TryRecvError::Disconnected) => {
+                self.phase = Phase::Normal;
+                self.restore_window(ctx, frame, true);
+                self.notify("Scroll-Aufnahme fehlgeschlagen: Das Fenster konnte nicht aufgenommen werden.");
+                return;
+            }
+            Err(TryRecvError::Empty) => ctx.request_repaint_after(Duration::from_millis(100)),
+        }
+        let status = session.status();
+        let mut cancel = ctx.input(|i| i.key_pressed(egui::Key::Escape));
+        let mut done = ctx.input(|i| i.key_pressed(egui::Key::Enter));
+        egui::CentralPanel::default().show(ctx, |ui| {
+            ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
+                done |= ui.add_enabled(!session.finishing(), egui::Button::new(RichText::new("Fertig").color(Color32::WHITE)).fill(ORANGE)).clicked();
+                cancel |= ui.button("Abbrechen").clicked();
+                ui.with_layout(egui::Layout::top_down(egui::Align::Min), |ui| {
+                    ui.add_space(6.0);
+                    ui.label(RichText::new("Jetzt langsam nach unten scrollen").strong());
+                    match status.warning {
+                        Some(w) => ui.colored_label(Color32::from_rgb(220, 120, 0), w),
+                        None => ui.weak(format!("{} px hoch", status.height)),
+                    };
+                });
+            });
+        });
+        if cancel {
+            self.phase = Phase::Normal;
+            let show = !self.hidden_before_capture;
+            self.restore_window(ctx, frame, show);
+        } else if done {
+            session.finish();
         }
     }
 
@@ -1146,7 +1242,7 @@ impl KadraApp {
     }
 
     /// Aktive globale Kürzel (leer, wenn ausgeschaltet) für die Anzeige in Menüs.
-    fn active_shortcuts(&self) -> [Option<Shortcut>; 4] {
+    fn active_shortcuts(&self) -> Shortcuts {
         std::array::from_fn(|i| self.active_shortcut(i).cloned())
     }
 
@@ -1271,6 +1367,7 @@ impl eframe::App for KadraApp {
     fn update(&mut self, ctx: &egui::Context, frame: &mut eframe::Frame) {
         #[cfg(target_os = "windows")]
         platform::win::apply_pending_park();
+        self.track_window(ctx);
         // Schließen-Knopf / ⌘W: nur ausblenden, außer „Kadra beenden“ wurde gewählt.
         if ctx.input(|i| i.viewport().close_requested()) && !self.quitting {
             ctx.send_viewport_cmd(ViewportCommand::CancelClose);
@@ -1334,7 +1431,22 @@ impl eframe::App for KadraApp {
                     self.restore_window(ctx, frame, true);
                     self.open_new(img);
                 }
+                OverlayResult::Scroll(target) => {
+                    let screen = egui::Rect::from_min_size(ov.grab.origin, ov.grab.size);
+                    let area = egui::Rect::from_min_size(target.screen_pos, target.rect.size());
+                    // Rahmen außen um den Bereich, am Bildschirmrand nach innen gerückt.
+                    let border = platform::AreaFrame::show(area.expand(3.0).intersect(screen), ORANGE);
+                    let pos = scroll_panel_pos(screen, area);
+                    self.phase = Phase::Scroll(scroll::Session::start(target, ctx.clone()), pos, border);
+                    self.overlay_fix_frames = 4;
+                    ctx.send_viewport_cmd(ViewportCommand::MinInnerSize(SCROLL_PANEL));
+                    ctx.request_repaint();
+                }
             }
+            return;
+        }
+        if matches!(self.phase, Phase::Scroll(..)) {
+            self.scroll_ui(ctx, frame);
             return;
         }
         if matches!(self.phase, Phase::Capturing(_)) {
@@ -1485,6 +1597,52 @@ impl Jobs {
             let _ = h.join();
         }
     }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn capture_icons_have_glyphs() {
+        let ctx = egui::Context::default();
+        let _ = ctx.run(Default::default(), |_| {});
+        for icon in CAPTURE_ICONS {
+            assert!(ctx.fonts_mut(|f| f.has_glyphs(&egui::FontId::proportional(20.0), icon)), "{icon}");
+        }
+    }
+
+    #[test]
+    fn scroll_panel_stays_beside_area() {
+        let r = |x, y, w, h| egui::Rect::from_min_size(egui::pos2(x, y), Vec2::new(w, h));
+        let screen = r(100.0, 0.0, 1440.0, 900.0);
+        for area in [r(300.0, 100.0, 800.0, 500.0), r(300.0, 200.0, 800.0, 690.0), r(100.0, 0.0, 800.0, 900.0)] {
+            let panel = egui::Rect::from_min_size(scroll_panel_pos(screen, area), SCROLL_PANEL);
+            assert!(screen.contains_rect(panel) && !panel.intersects(area), "{area:?} → {panel:?}");
+        }
+        let panel = egui::Rect::from_min_size(scroll_panel_pos(screen, screen), SCROLL_PANEL);
+        assert!(screen.contains_rect(panel));
+    }
+}
+
+/// Platz für das Bedienfeld neben dem Bereich, damit es das Scrollen nicht behindert;
+/// füllt der Bereich den Bildschirm, liegt es unten rechts darüber (es wird nicht mit aufgenommen).
+fn scroll_panel_pos(screen: egui::Rect, area: egui::Rect) -> egui::Pos2 {
+    let gap = 12.0;
+    // Abstand zu Menüleiste und Dock
+    let free = screen.shrink2(Vec2::new(gap, 40.0));
+    let (w, h) = (SCROLL_PANEL.x, SCROLL_PANEL.y);
+    let x = (area.center().x - w / 2.0).clamp(free.min.x, (free.max.x - w).max(free.min.x));
+    let y = (area.center().y - h / 2.0).clamp(free.min.y, (free.max.y - h).max(free.min.y));
+    [
+        egui::pos2(x, area.max.y + gap),
+        egui::pos2(x, area.min.y - gap - h),
+        egui::pos2(area.max.x + gap, y),
+        egui::pos2(area.min.x - gap - w, y),
+    ]
+    .into_iter()
+    .find(|p| free.contains_rect(egui::Rect::from_min_size(*p, SCROLL_PANEL)))
+    .unwrap_or(free.max - SCROLL_PANEL)
 }
 
 fn human_size(bytes: usize) -> String {

@@ -253,7 +253,8 @@ pub struct Settings {
     pub copy_after_capture: bool,
     pub hotkeys: bool,
     /// Kürzel je Aufnahmemodus (Reihenfolge wie `CaptureKind::ALL`).
-    pub shortcuts: [Option<Shortcut>; 4],
+    #[serde(deserialize_with = "crate::hotkeys::deserialize_shortcuts")]
+    pub shortcuts: crate::hotkeys::Shortcuts,
     /// 1–100, gilt für JPEG und PDF.
     pub jpeg_quality: u8,
     /// Hinweis „läuft in der Menüleiste weiter“ wurde schon gezeigt.

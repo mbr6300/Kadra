@@ -13,11 +13,19 @@ pub enum CaptureKind {
     Screen,
     /// Alle Bildschirme zusammengesetzt.
     AllScreens,
+    /// Bereich, der beim Scrollen fortlaufend zusammengesetzt wird.
+    Scroll,
 }
 
 impl CaptureKind {
-    pub const ALL: [CaptureKind; 4] =
-        [CaptureKind::Region, CaptureKind::Window, CaptureKind::Screen, CaptureKind::AllScreens];
+    /// Reihenfolge = Reihenfolge der gespeicherten Kürzel; neue Modi hinten anfügen.
+    pub const ALL: [CaptureKind; 5] = [
+        CaptureKind::Region,
+        CaptureKind::Window,
+        CaptureKind::Screen,
+        CaptureKind::AllScreens,
+        CaptureKind::Scroll,
+    ];
 
     pub fn label(self) -> &'static str {
         match self {
@@ -25,10 +33,11 @@ impl CaptureKind {
             CaptureKind::Window => "Fenster",
             CaptureKind::Screen => "Bildschirm",
             CaptureKind::AllScreens => "Alle Bildschirme",
+            CaptureKind::Scroll => "Scroll-Bereich",
         }
     }
     pub fn needs_overlay(self) -> bool {
-        matches!(self, CaptureKind::Region | CaptureKind::Window)
+        matches!(self, CaptureKind::Region | CaptureKind::Window | CaptureKind::Scroll)
     }
 }
 

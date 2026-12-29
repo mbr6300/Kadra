@@ -378,9 +378,13 @@ pub fn set_overlay_level(frame: &eframe::Frame, overlay: bool) {
     let view = h.ns_view.as_ptr() as *mut AnyObject;
     // NSScreenSaverWindowLevel = 1000, NSNormalWindowLevel = 0
     let level: isize = if overlay { 1000 } else { 0 };
+    // CanJoinAllSpaces | Stationary | FullScreenAuxiliary: Overlay erscheint auch über Apps im
+    // Vollbild (eigener Space), statt dass macOS zum Schreibtisch wechselt.
+    let behavior: usize = if overlay { 1 | 16 | 256 } else { 0 };
     unsafe {
         let win: *mut AnyObject = msg_send![view, window];
         if !win.is_null() {
+            let _: () = msg_send![win, setCollectionBehavior: behavior];
             let _: () = msg_send![win, setLevel: level];
             let _: () = msg_send![win, setHasShadow: !overlay];
         }
@@ -394,6 +398,92 @@ pub fn set_overlay_level(_frame: &eframe::Frame, overlay: bool) {
 
 #[cfg(not(any(target_os = "macos", target_os = "windows")))]
 pub fn set_overlay_level(_frame: &eframe::Frame, _overlay: bool) {}
+
+/// Sichtbarer Rahmen um den Bereich der Scroll-Aufnahme; verschwindet beim Verwerfen.
+/// Eigenes Fenster, das Klicks und Scrollen durchlässt. Nur auf dem Hauptthread verwenden.
+#[cfg(target_os = "macos")]
+pub struct AreaFrame(*mut objc2::runtime::AnyObject);
+
+#[cfg(target_os = "macos")]
+impl AreaFrame {
+    /// `area` in globalen logischen Koordinaten (Ursprung oben links).
+    pub fn show(area: egui::Rect, color: egui::Color32) -> Self {
+        use objc2::runtime::AnyObject;
+        use objc2::{class, msg_send};
+        use objc2_core_foundation::{CGPoint, CGRect, CGSize};
+        unsafe {
+            // AppKit zählt von der Unterkante des Hauptbildschirms (erster Eintrag) nach oben.
+            let screens: *mut AnyObject = msg_send![class!(NSScreen), screens];
+            let primary: *mut AnyObject = msg_send![screens, firstObject];
+            if primary.is_null() {
+                return Self(std::ptr::null_mut());
+            }
+            let main: CGRect = msg_send![primary, frame];
+            let rect = CGRect::new(
+                CGPoint::new(area.min.x as f64, main.size.height - area.max.y as f64),
+                CGSize::new(area.width() as f64, area.height() as f64),
+            );
+            let win: *mut AnyObject = msg_send![class!(NSWindow), alloc];
+            // Borderless = 0, NSBackingStoreBuffered = 2
+            let win: *mut AnyObject =
+                msg_send![win, initWithContentRect: rect, styleMask: 0usize, backing: 2usize, defer: false];
+            if win.is_null() {
+                return Self(win);
+            }
+            let clear: *mut AnyObject = msg_send![class!(NSColor), clearColor];
+            let [r, g, b, _] = color.to_array().map(|c| c as f64 / 255.0);
+            let border: *mut AnyObject =
+                msg_send![class!(NSColor), colorWithSRGBRed: r, green: g, blue: b, alpha: 1.0f64];
+            let _: () = msg_send![win, setReleasedWhenClosed: false];
+            let _: () = msg_send![win, setOpaque: false];
+            let _: () = msg_send![win, setBackgroundColor: clear];
+            let _: () = msg_send![win, setHasShadow: false];
+            let _: () = msg_send![win, setIgnoresMouseEvents: true];
+            // Knapp unter dem Bedienfeld; Spaces wie beim Overlay (siehe `set_overlay_level`).
+            let _: () = msg_send![win, setLevel: 999isize];
+            let _: () = msg_send![win, setCollectionBehavior: 1usize | 16 | 256];
+
+            let bounds = CGRect::new(CGPoint::new(0.0, 0.0), rect.size);
+            let frame: *mut AnyObject = msg_send![class!(NSBox), alloc];
+            let frame: *mut AnyObject = msg_send![frame, initWithFrame: bounds];
+            // NSBoxCustom = 4, NSNoTitle = 0
+            let _: () = msg_send![frame, setBoxType: 4usize];
+            let _: () = msg_send![frame, setTitlePosition: 0usize];
+            let _: () = msg_send![frame, setFillColor: clear];
+            let _: () = msg_send![frame, setBorderColor: border];
+            let _: () = msg_send![frame, setBorderWidth: 3.0f64];
+            let _: () = msg_send![win, setContentView: frame];
+            let _: () = msg_send![frame, release];
+            let _: () = msg_send![win, orderFrontRegardless];
+            Self(win)
+        }
+    }
+}
+
+#[cfg(target_os = "macos")]
+impl Drop for AreaFrame {
+    fn drop(&mut self) {
+        use objc2::msg_send;
+        use objc2::runtime::AnyObject;
+        if !self.0.is_null() {
+            unsafe {
+                let _: () = msg_send![self.0, orderOut: std::ptr::null_mut::<AnyObject>()];
+                let _: () = msg_send![self.0, release];
+            }
+        }
+    }
+}
+
+/// Bisher nur auf macOS sichtbar.
+#[cfg(not(target_os = "macos"))]
+pub struct AreaFrame;
+
+#[cfg(not(target_os = "macos"))]
+impl AreaFrame {
+    pub fn show(_area: egui::Rect, _color: egui::Color32) -> Self {
+        Self
+    }
+}
 
 /// Faktor physische Pixel → logische Punkte für Koordinaten aus xcap/`list_windows`.
 /// macOS liefert schon logische Punkte, Windows physische Pixel.

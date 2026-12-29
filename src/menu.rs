@@ -9,7 +9,7 @@ use tray_icon::menu::{
 
 use crate::capture::CaptureKind;
 use crate::editor::Tool;
-use crate::hotkeys::Shortcut;
+use crate::hotkeys::{Shortcut, Shortcuts};
 use crate::library::FORMATS;
 
 pub const REPO_URL: &str = "https://github.com/mbr6300/Kadra";
@@ -183,7 +183,7 @@ pub struct AppMenu {
 
 impl AppMenu {
     /// Baut die Menüleiste und setzt sie als Hauptmenü der App (nur macOS).
-    pub fn new(shortcuts: &[Option<Shortcut>; 4], about_icon: Option<Icon>) -> Option<Self> {
+    pub fn new(shortcuts: &Shortcuts, about_icon: Option<Icon>) -> Option<Self> {
         let mut editor_items = vec![];
         let mut tracked = |action: Action, text: &str, accel: Option<&str>| {
             let it = item(action, text, accel);
@@ -379,7 +379,7 @@ impl AppMenu {
     }
 
     /// Kürzel der Aufnahme-Einträge nach Änderung in den Einstellungen anpassen.
-    pub fn set_shortcuts(&self, shortcuts: &[Option<Shortcut>; 4]) {
+    pub fn set_shortcuts(&self, shortcuts: &Shortcuts) {
         for ((_, it), sc) in self.capture_items.iter().zip(shortcuts) {
             let _ = it.set_accelerator(shortcut_accel(sc.as_ref()));
         }

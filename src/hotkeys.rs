@@ -19,6 +19,24 @@ pub struct Shortcut {
     pub key: String,
 }
 
+/// Kürzel je Aufnahmemodus (Reihenfolge wie `CaptureKind::ALL`).
+pub type Shortcuts = [Option<Shortcut>; CaptureKind::ALL.len()];
+
+/// Liest auch Einstellungen älterer Versionen mit weniger Modi: fehlende erhalten ihr
+/// Standard-Kürzel, sofern es nicht schon anders belegt ist.
+pub fn deserialize_shortcuts<'de, D: serde::Deserializer<'de>>(d: D) -> Result<Shortcuts, D::Error> {
+    let saved = Vec::<Option<Shortcut>>::deserialize(d)?;
+    let mut out = Shortcut::defaults();
+    for (i, slot) in out.iter_mut().enumerate() {
+        match saved.get(i) {
+            Some(sc) => *slot = sc.clone(),
+            None if saved.contains(slot) => *slot = None,
+            None => {}
+        }
+    }
+    Ok(out)
+}
+
 impl Shortcut {
     pub fn new(m: egui::Modifiers, key: Key) -> Self {
         Self { ctrl: m.ctrl, alt: m.alt, shift: m.shift, cmd: m.mac_cmd, key: key.name().to_string() }
@@ -28,9 +46,9 @@ impl Shortcut {
         Key::from_name(&self.key)
     }
 
-    /// Standard: ⌃⇧1 … ⌃⇧4
-    pub fn defaults() -> [Option<Shortcut>; 4] {
-        [Key::Num1, Key::Num2, Key::Num3, Key::Num4].map(|k| {
+    /// Standard: ⌃⇧1 … ⌃⇧5
+    pub fn defaults() -> Shortcuts {
+        [Key::Num1, Key::Num2, Key::Num3, Key::Num4, Key::Num5].map(|k| {
             Some(Shortcut { ctrl: true, alt: false, shift: true, cmd: false, key: k.name().to_string() })
         })
     }
@@ -221,7 +239,7 @@ impl Hotkeys {
     }
 
     /// Registriert die Kürzel neu. Gibt die Modi zurück, deren Kürzel belegt/ungültig ist.
-    pub fn apply(&mut self, shortcuts: &[Option<Shortcut>; 4], enabled: bool) -> Vec<CaptureKind> {
+    pub fn apply(&mut self, shortcuts: &Shortcuts, enabled: bool) -> Vec<CaptureKind> {
         self.suspend();
         let mut failed = vec![];
         if !enabled {
@@ -246,6 +264,24 @@ impl Hotkeys {
 
     pub fn kind_for(&self, id: u32) -> Option<CaptureKind> {
         self.registered.iter().find(|(hk, _)| hk.id() == id).map(|(_, k)| *k)
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn reads_shortcuts_of_older_versions() {
+        let read = |saved: &[Option<Shortcut>]| {
+            deserialize_shortcuts(serde_json::to_value(saved).unwrap()).unwrap()
+        };
+        let def = Shortcut::defaults();
+        // Vier gespeicherte Kürzel bleiben, der neue Modus bekommt seinen Standard …
+        let out = read(&[def[2].clone(), None, def[0].clone(), def[3].clone()]);
+        assert_eq!(out, [def[2].clone(), None, def[0].clone(), def[3].clone(), def[4].clone()]);
+        // … außer die Kombination ist schon vergeben.
+        assert_eq!(read(&[def[4].clone(), None, None, None])[4], None);
     }
 }
 

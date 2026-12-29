@@ -15,6 +15,7 @@ mod ocr;
 mod overlay;
 mod platform;
 mod render;
+mod scroll;
 mod textsel;
 mod tray;
 mod ui_kit;
@@ -38,7 +39,7 @@ fn main() -> eframe::Result {
             .with_app_id("ch.kadra.app")
             .with_icon(std::sync::Arc::new(app_icon))
             .with_inner_size([1280.0, 820.0])
-            .with_min_inner_size([560.0, 420.0])
+            .with_min_inner_size(app::MIN_WINDOW)
             .with_drag_and_drop(true),
         // Windows: Menü-Kürzel (Strg+S …) wirken nur, wenn die Ereignisschleife sie übersetzt.
         #[cfg(target_os = "windows")]

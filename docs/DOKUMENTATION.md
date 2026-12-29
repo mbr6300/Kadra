@@ -39,6 +39,14 @@ Eintrag in der Berechtigungsliste entfernt werden.
 | **Fenster** | ⌃⇧2 | Fenster unter der Maus wird hervorgehoben; Klick nimmt es auf |
 | **Bildschirm** | ⌃⇧3 | Bildschirm, auf dem sich der Mauszeiger befindet |
 | **Alle Bildschirme** | ⌃⇧4 | Alle Monitore zu einem Bild zusammengesetzt |
+| **Scroll-Bereich** | ⌃⇧5 | Lange Inhalte (z. B. Webseiten) beim Scrollen zu einem Bild zusammensetzen |
+
+**Scroll-Aufnahme:** scrollbaren Bereich aufziehen oder ein ganzes Fenster anklicken, dann selbst
+langsam nach unten scrollen. Ein oranger Rahmen markiert den Bereich (nur macOS, nicht im Bild), ein
+kleines Bedienfeld zeigt die bisherige Höhe; **Fertig** (oder ein
+Aufnahme-Kürzel) übernimmt das Bild in den Editor, **Abbrechen** verwirft es. Bei „Zu schnell“ etwas
+zurückscrollen, bis die Warnung verschwindet. Feste Kopf- und Fußzeilen erscheinen nur einmal. Feste
+Seitenleisten und schwebende Knöpfe stören – am besten nur die Inhaltsspalte aufziehen.
 
 **Auswahl-Overlay** (eingefrorenes Bildschirmbild):
 - Lupe mit 8-facher Vergrößerung, Pixelkoordinate und Farbwert (Hex)
@@ -169,7 +177,7 @@ Konflikterkennung). Gespeichert in `~/Library/Application Support/Kadra/settings
 
 | Bereich | Kürzel |
 |---|---|
-| Global (Standard) | ⌃⇧1 Bereich · ⌃⇧2 Fenster · ⌃⇧3 Bildschirm · ⌃⇧4 Alle Bildschirme |
+| Global (Standard) | ⌃⇧1 Bereich · ⌃⇧2 Fenster · ⌃⇧3 Bildschirm · ⌃⇧4 Alle Bildschirme · ⌃⇧5 Scroll-Bereich |
 | Overlay | Tab/⇧Tab Fenster dahinter · L Fensterliste · Enter ganzer Bildschirm · Esc Abbrechen |
 | Editor-Werkzeuge | V M I A T R E L N H F B X K C P S |
 | Bearbeiten | ⌘Z / ⌘⇧Z · ⌘D · ⌘⇧C Text kopieren (macOS) · ⌫ · Pfeiltasten · Esc |
@@ -185,6 +193,7 @@ src/
 ├── app.rs        Hauptanwendung: Aufnahme-Ablauf, Leiste, Bibliothek, Dialoge, Menüleiste
 ├── capture.rs    Bildschirmaufnahme (xcap), Fensterliste je Monitor
 ├── overlay.rs    Auswahl-Overlay: Bereich/Fenster, Lupe, Tab-Wechsel, Fensterliste
+├── scroll.rs     Scroll-Aufnahme: Einzelbilder fortlaufend aufnehmen und zusammensetzen
 ├── editor.rs     Editor: Werkzeuge, Interaktion, Undo, Zuschneiden, Bildoperationen
 ├── doc.rs        Dokumentmodell (Bild + Anmerkungen, serialisierbar)
 ├── render.rs     Export-Rendering (tiny-skia, ab_glyph), Effekte, Füllen
@@ -230,7 +239,7 @@ JPEG-Qualität, Zuschneide-Logik, Dock-Icon, Fensterliste, Texterkennung (macOS)
 ## 6. Mögliche Erweiterungen
 
 **Aufnahme**
-- Scrolling-Capture (lange Webseiten/Dokumente zusammensetzen)
+- Scroll-Aufnahme: automatisch scrollen (braucht unter macOS die Berechtigung „Bedienungshilfen“)
 - Overlay über alle Bildschirme gleichzeitig
 - Countdown-Anzeige bei verzögerter Aufnahme, „Letzten Bereich wiederholen“
 - Mauszeiger optional mit aufnehmen

@@ -53,6 +53,7 @@ Unter Windows gelten die Kürzel mit **Strg** statt ⌘ (z. B. Strg+S, Strg+Umsc
 | Fenster | ⌃⇧2 | Fenster unter der Maus wird hervorgehoben, Klick nimmt es auf (auch verdeckte Teile) |
 | Bildschirm | ⌃⇧3 | Bildschirm unter dem Mauszeiger |
 | Alle Bildschirme | ⌃⇧4 | Alle Monitore zu einem Bild zusammengesetzt |
+| Scroll-Bereich | ⌃⇧5 | Bereich aufziehen (oder Fenster anklicken), selbst scrollen, „Fertig“ – Kadra setzt alles zu einem langen Bild zusammen |
 
 Zusätzlich: Verzögerung (1–10 s), Bild aus Zwischenablage, Datei öffnen, Drag & Drop.
 
@@ -87,6 +88,7 @@ Textmarker (H), Text (T), Nummerierung (N), Weichzeichnen (B), Verpixeln (X), Sc
 |---|---|
 | `src/capture.rs` | Bildschirm-/Fensteraufnahme (xcap) |
 | `src/overlay.rs` | Vollbild-Auswahl mit Lupe |
+| `src/scroll.rs` | Scroll-Aufnahme: Einzelbilder zusammensetzen |
 | `src/editor.rs` | Editor, Werkzeuge, Undo |
 | `src/doc.rs` | Dokumentmodell (Anmerkungen) |
 | `src/render.rs` | Export-Rendering (tiny-skia, ab_glyph) |
